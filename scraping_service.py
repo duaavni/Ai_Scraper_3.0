@@ -15,6 +15,7 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 from bs4 import BeautifulSoup
 import requests
 from config import HEADLESS, TIMEOUT, USER_AGENT
+from webdriver_manager.chrome import ChromeDriverManager
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -111,38 +112,55 @@ class ProfessionalScrapingService:
             raise Exception(f"HTTP request failed: {e}")
     
     def _scrape_with_selenium(self, url: str) -> str:
-        """Scrape using Selenium (better for dynamic content)"""
+        """Scrape using Selenium (better for dynamic content). Configured for Streamlit Cloud."""
+        import os
         chrome_options = Options()
+        # Modern headless for Chrome >= 109
         if HEADLESS:
-            chrome_options.add_argument("--headless")
+            chrome_options.add_argument("--headless=new")
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
         chrome_options.add_argument("--disable-gpu")
         chrome_options.add_argument("--window-size=1920,1080")
+        chrome_options.add_argument("--disable-features=VizDisplayCompositor")
+        chrome_options.add_argument("--disable-extensions")
+        chrome_options.add_argument("--incognito")
         chrome_options.add_argument(f"--user-agent={USER_AGENT}")
-        
-        service = Service()
-        driver = webdriver.Chrome(service=service, options=chrome_options)
-        
+
+        # Allow overriding Chrome binary path via env (Streamlit often sets this)
+        chrome_binary = os.environ.get("GOOGLE_CHROME_BIN") or os.environ.get("CHROME_BIN")
+        if chrome_binary:
+            chrome_options.binary_location = chrome_binary
+
+        # Allow overriding chromedriver path via env; otherwise rely on Selenium Manager
+        driver_path = os.environ.get("CHROMEDRIVER_PATH") or os.environ.get("CHROMEWEBDRIVER")
+        try:
+            driver = webdriver.Chrome(
+                service=Service(ChromeDriverManager().install()),
+                options=chrome_options
+            )
+        except WebDriverException as e:
+            # Provide clearer guidance for Streamlit deployments
+            raise Exception(
+                "Chromedriver failed to start. On Streamlit Cloud, ensure Chrome and Chromedriver are available. "
+                "Set env vars GOOGLE_CHROME_BIN and CHROMEDRIVER_PATH or disable 'Use Selenium' in the sidebar. "
+                f"Original error: {e}"
+            )
+
         try:
             driver.get(url)
-            
-            # Wait for page to load
-            WebDriverWait(driver, 10).until(
-                EC.presence_of_element_located((By.TAG_NAME, "body"))
-            )
-            
-            # Additional wait for dynamic content
+            WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
             time.sleep(2)
-            
             return driver.page_source
-            
         except TimeoutException:
             raise Exception("Page load timeout - content may be too slow to load")
         except WebDriverException as e:
-            raise Exception(f"Selenium error: {e}")
+            raise Exception(f"Selenium navigation error: {e}")
         finally:
-            driver.quit()
+            try:
+                driver.quit()
+            except Exception:
+                pass
     
     def _analyze_dom_structure(self, html_content: str) -> Dict[str, Any]:
         """

@@ -7,3 +7,5 @@ python-dotenv
 requests
 lxml
 html5lib
+webdriver-manager
+aiohttp
